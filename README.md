@@ -371,6 +371,16 @@ the [RTX PRO 6000 recipe](https://github.com/MiaAI-Lab/GLM-5.3-Flash-2x-RTX-PRO-
 
 Every default-on patch was A/B tested against the image before it: greedy replies identical plus a measured gain.
 
+## 3 Sparks (TP=3, experimental)
+
+The engine takes worlds 1, 2, 3, 4, 5 and 8, and this recipe scripts TP=3 as the TP=4 switch path with the third
+Spark as rank 2: **`./start-tp3.sh`** runs `start-tp4-switchless.sh` with `TP=3`, `FABRIC_EXPECT=mesh` and
+`GLM_WORKERS='1 2'`. It needs a switch (every pair of Sparks on one RoCE subnet), `WORKER` and `WORKER2` may be in
+any order, and NCCL carries every exchange — `ROCE_RING` is refused (the TP=4 ring relay needs four ranks) and the
+engine's TP=2 RoCE path does not apply at three. `./stop-tp3.sh` stops it; its logs and archives carry `tp3`.
+The three-cable ring is not scripted (the ring's machinery assumes four ranks). Not yet run on a Spark with this
+engine.
+
 ## 4 Sparks (TP=4, experimental)
 
 Two launchers run the same image and settings as tensor parallel over four Sparks; each checks the cabling and stops

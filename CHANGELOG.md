@@ -1,5 +1,12 @@
 # Changelog
 
+- **2026-12-02 (TP=3)** -- The engine takes worlds 1, 2, 3, 4, 5 and 8, so `./start-tp3.sh` (new) runs the TP=4
+  switch path with `TP=3`, `FABRIC_EXPECT=mesh` and `GLM_WORKERS='1 2'` (the third Spark is rank 2, `WORKER2`);
+  `./stop-tp3.sh` (new) stops it and names its logs and archives `tp3`. The TP=4 machinery (`scripts/tp4.sh`,
+  `start-tp4-switchless.sh`, `stop-tp4.sh`) now follows the worker list (`worker_ids`/`all_rank_ids`/
+  `worker_stop_order`) and `$TP` instead of a hardcoded `1 2 3`, so a TP=4 run is unchanged; `scripts/tests/tp3.sh`
+  (new) asserts the three-rank view (the suite is 44+30 checks). Not yet run on a Spark with this engine.
+
 - **2026-12-02** -- The recipe stops naming a container runtime. `scripts/runtime.sh` (new) resolves
   `CONTAINER_RT=docker` (default, unchanged) or `podman`, with `CONTAINER_RT_SUDO=1` for rootful podman and
   `CGROUP_PARENT` for a system slice; every production script goes through it (`ctr`/`RT`/the `rt_*` helpers) and

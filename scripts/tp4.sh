@@ -15,8 +15,17 @@
 [[ "${_GLM_TP4_LOADED:-0}" == 1 ]] && return 0
 _GLM_TP4_LOADED=1
 
-# --- the three workers -------------------------------------------------------------------------------------------------
-worker_ids() { echo 1 2 3; }
+# --- the other Sparks' numbered ranks ----------------------------------------------------------------------------------
+# worker_ids: the ranks on the workers, in any order they may be given (rank 0 is this Spark). TP=4 runs 1 2 3
+# (./start-tp4.sh on a switch, ./start-tp4-switchless.sh on a ring); TP=3 runs 1 2 (./start-tp3.sh on a switch);
+# GLM_WORKERS overrides (workers in any order; the fabric probe finds the pairs).
+worker_ids() { echo ${GLM_WORKERS:-1 2 3}; }
+all_rank_ids() { printf '0 '; worker_ids; }
+worker_stop_order() {
+  local r out=''
+  for r in $(worker_ids | tr ' ' '\n' | sort -rn); do out+="$r "; done
+  printf '%s\n' "${out% }"
+}
 wvar() { if (( $2 == 1 )); then printf '%s' "$1"; else printf '%s%s' "$1" "$2"; fi; }   # WORKER, WORKER2, WORKER3
 wtarget() { local v; v=$(wvar WORKER "$1"); printf '%s' "${!v}"; }
 whost() { local t; t=$(wtarget "$1"); printf '%s' "${t#*@}"; }
@@ -239,7 +248,7 @@ declare -a NODE_DEV=() NODE_HCAS=() NODE_GID=() NODE_GRAPH=() LINK_HEAD_ADDR=() 
 declare -A TOWARD=()
 RING_PREFIX=''
 detect_ring() {
-  local i r k kind a b c d pairs missing='' ring='' order='' peer
+  local i r k kind a b c d pairs missing='' ring='' order='' peer gids=''
   local -a inv=()
   inv[0]=$(node_inventory)
   for i in $(worker_ids); do
@@ -248,7 +257,7 @@ detect_ring() {
     [[ "${inv[i]}" != *'master none'* ]] \
       || fail E_FABRIC "$(whost "$i") has no route to MASTER_ADDR $MASTER_ADDR. Set MASTER_ADDR to an address of this Spark every worker reaches."
   done
-  pairs=$(for r in 0 1 2 3; do sed "s/^/$r /" <<<"${inv[r]}"; done | pair_links 0 1 2 3) \
+  pairs=$(for r in $(all_rank_ids); do sed "s/^/$r /" <<<"${inv[r]}"; done | pair_links $(all_rank_ids)) \
     || fail E_FABRIC 'Could not pair the Sparks'"'"' links (python3 and ip are needed on every Spark).'
   while read -r kind a b c d; do
     case "$kind" in
@@ -264,14 +273,14 @@ detect_ring() {
   if [[ "${FABRIC_EXPECT:-ring}" == mesh ]]; then
     # a switch: every pair of Sparks on one RoCE subnet, so NCCL reaches every rank directly, in any order
     if [[ -n "$missing" && -n "$ring" ]]; then
-      fail E_FABRIC "These four Sparks are cabled as a ring without a switch (no RoCE subnet between ranks$missing): use ./start-tp4-switchless.sh."
+      fail E_FABRIC "These $TP Sparks are cabled as a ring without a switch (no RoCE subnet between ranks$missing): use ./start-tp4-switchless.sh (TP=4)."
     fi
-    [[ -z "$missing" ]] || fail E_FABRIC "Some of these four Sparks share no RoCE subnet (ranks$missing): on a switch every Spark's ConnectX-7 ports need an address on the switch's subnet (ip -4 addr)."
+    [[ -z "$missing" ]] || fail E_FABRIC "Some of these $TP Sparks share no RoCE subnet (ranks$missing): on a switch every Spark's ConnectX-7 ports need an address on the switch's subnet (ip -4 addr)."
   else
-    [[ -n "$missing" ]] || fail E_FABRIC 'Every pair of these four Sparks shares a RoCE subnet (a switch), not a ring: use ./start-tp4.sh.'
+    [[ -n "$missing" ]] || fail E_FABRIC "Every pair of these $TP Sparks shares a RoCE subnet (a switch), not a ring: use ./start-tp4.sh."
   fi
   if [[ "${FABRIC_EXPECT:-ring}" == ring ]]; then
-    [[ -n "$ring" ]] || fail E_FABRIC "The four Sparks' links do not form one ring (no common subnet between ranks$missing): cable each Spark to two others, one subnet per cable, and give both ends addresses on it."
+    [[ -n "$ring" ]] || fail E_FABRIC "The $TP Sparks' links do not form one ring (no common subnet between ranks$missing): cable each Spark to two others, one subnet per cable, and give both ends addresses on it."
     if [[ "$ring" != '0 1 2 3' ]]; then
       for k in $(cut -d' ' -f2- <<<"$ring"); do order+=", $(whost "$k")"; done
       fail E_FABRIC "The Sparks are cabled as a ring, but WORKER, WORKER2 and WORKER3 are not in its order (from this Spark$order, and back): set them in that order in scripts/local.sh."
@@ -291,19 +300,20 @@ detect_ring() {
     read -r LINK_HEAD_ADDR[i] _ <<<"$(link_info "$peer")" || true
     [[ -n "${LINK_HEAD_ADDR[i]:-}" ]] || fail E_FABRIC "No route from this Spark to $peer (rank $i, $(whost "$i"))."
   done
-  for r in 0 1 2 3; do
+  for r in $(all_rank_ids); do
     [[ -n "${NODE_DEV[r]:-}" && "${NODE_DEV[r]}" != - ]] \
-      || fail E_FABRIC "rank $r has no default route: set SOCKET_IFNAME to the netdev of the network all four Sparks share (NCCL's bootstrap socket)."
+      || fail E_FABRIC "rank $r has no default route: set SOCKET_IFNAME to the netdev of the network all $TP Sparks share (NCCL's bootstrap socket)."
     [[ -n "${NODE_HCAS[r]:-}" && "${NODE_HCAS[r]}" != - ]] \
       || fail E_FABRIC "rank $r shares no RoCE subnet with any other rank: check the ConnectX-7 cabling and addresses (ip -4 addr)."
   done
+  for r in $(all_rank_ids); do gids+="/${NODE_GID[r]:-per device}"; done
   if [[ "${FABRIC_EXPECT:-ring}" == mesh ]]; then
-    log "[I_FABRIC] A switch: every pair of the four Sparks shares a RoCE subnet; RoCE v2 GID index ${NODE_GID[0]:-per device}/${NODE_GID[1]:-per device}/${NODE_GID[2]:-per device}/${NODE_GID[3]:-per device}."
-    for r in 0 1 2 3; do log "[I_FABRIC] rank $r: NCCL on ${NODE_HCAS[r]} (bootstrap ${NODE_DEV[r]})."; done
+    log "[I_FABRIC] A switch: every pair of the $TP Sparks shares a RoCE subnet; RoCE v2 GID index ${gids#/}."
+    for r in $(all_rank_ids); do log "[I_FABRIC] rank $r: NCCL on ${NODE_HCAS[r]} (bootstrap ${NODE_DEV[r]})."; done
     return 0
   fi
-  log "[I_FABRIC] A ring: this Spark -> $(whost 1) -> $(whost 2) -> $(whost 3) -> back here; RoCE v2 GID index ${NODE_GID[0]:-per device}/${NODE_GID[1]:-per device}/${NODE_GID[2]:-per device}/${NODE_GID[3]:-per device}; subnet prefix ${RING_PREFIX:-of the links}."
-  for r in 0 1 2 3; do
+  log "[I_FABRIC] A ring: this Spark -> $(whost 1) -> $(whost 2) -> $(whost 3) -> back here; RoCE v2 GID index ${gids#/}; subnet prefix ${RING_PREFIX:-of the links}."
+  for r in $(all_rank_ids); do
     a=$(( (r + 1) % 4 )); b=$(( (r + 3) % 4 ))
     log "[I_FABRIC] rank $r: NCCL on ${NODE_HCAS[r]} (bootstrap ${NODE_DEV[r]}); toward the next rank ${TOWARD[$r $a]:-?}, toward the previous ${TOWARD[$r $b]:-?}."
   done
@@ -315,7 +325,7 @@ detect_ring() {
 # Spark's STATE_DIR for rank 0 and under each worker's state directory for the others; mounted read-only.
 ring_graphs() {
   local r prev path
-  for r in 0 1 2 3; do
+  for r in $(all_rank_ids); do
     prev=$(( (r + 3) % 4 ))
     if (( r == 0 )); then
       path="$STATE_DIR/nccl-graph-rank0.xml"
@@ -479,7 +489,7 @@ tp4_worker_mounts() {
   WMOUNTS+=(-v "${WORKER_CACHE[i]}:/state" "${RANK_MOUNTS[@]}")
 }
 
-# --- logs and the memory guard over four Sparks ------------------------------------------------------------------------------
+# --- logs and the memory guard over the Sparks -----------------------------------------------------------------------
 tp4_collect_logs() {
   local i
   [[ -n "${RUN_LOG_DIR:-}" && -d "$RUN_LOG_DIR" ]] || return 0
@@ -497,14 +507,16 @@ tp4_start_memguard() {
     return 0
   fi
   ( exec 8>&-
-    declare -a under=(0 0 0 0) sample=('' '' '' '')
+    local -a WK=(0 $(worker_ids))
+    declare -a under=() sample=()
+    local w r
     tick=0
     while sleep "$MEMGUARD_INTERVAL_S"; do
       [[ "$(ctr inspect -f '{{.State.Running}}' "$CONTAINER_NAME" 2>/dev/null || true)" == true ]] || exit 0
       sample[0]=$(mem_avail_gb | awk '{print $1}')
-      w=$(( tick % 3 + 1 )); sample[w]=$(tp4_worker_avail_gib "$w" || true)
+      w=$(( tick % (${#WK[@]} - 1) + 1 )); sample[w]=$(tp4_worker_avail_gib "$w" || true)
       tick=$(( tick + 1 ))
-      for r in 0 1 2 3; do
+      for r in "${WK[@]}"; do
         if [[ -n "${sample[r]}" ]] && ! at_least "${sample[r]}" "$MEMGUARD_FLOOR_GIB"; then
           under[r]=$(( under[r] + MEMGUARD_INTERVAL_S ))
         else under[r]=0; fi
@@ -512,11 +524,11 @@ tp4_start_memguard() {
           who=$(hostname); (( r == 0 )) || who=$(whost "$r")
           printf '[memguard] %s: %s GiB available, under the %s GiB floor for %s s; stopping the server\n' \
             "$who" "${sample[r]}" "$MEMGUARD_FLOOR_GIB" "$MEMGUARD_HOLD_S" | tee -a "$RUN_LOG_DIR/memguard.log" >&2
-          MEMGUARD=0 "$REPO_ROOT/stop-tp4.sh" >> "$RUN_LOG_DIR/memguard.log" 2>&1 || true
+          MEMGUARD=0 "$REPO_ROOT/${GLM_STOP_SCRIPT:-stop-tp4.sh}" >> "$RUN_LOG_DIR/memguard.log" 2>&1 || true
           exit 0
         fi
       done
     done ) &
   MEMGUARD_PID=$!
-  log "[I_MEMGUARD] Watching all four Sparks: a stop below ${MEMGUARD_FLOOR_GIB} GiB held ${MEMGUARD_HOLD_S} s (pid $MEMGUARD_PID; MEMGUARD=0 turns it off)."
+  log "[I_MEMGUARD] Watching all $TP Sparks: a stop below ${MEMGUARD_FLOOR_GIB} GiB held ${MEMGUARD_HOLD_S} s (pid $MEMGUARD_PID; MEMGUARD=0 turns it off)."
 }
