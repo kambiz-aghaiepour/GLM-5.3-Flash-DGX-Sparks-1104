@@ -517,7 +517,7 @@ tp4_start_memguard() {
       w=$(( tick % (${#WK[@]} - 1) + 1 )); sample[w]=$(tp4_worker_avail_gib "$w" || true)
       tick=$(( tick + 1 ))
       for r in "${WK[@]}"; do
-        if [[ -n "${sample[r]}" ]] && ! at_least "${sample[r]}" "$MEMGUARD_FLOOR_GIB"; then
+        if [[ -n "${sample[r]-}" ]] && ! at_least "${sample[r]}" "$MEMGUARD_FLOOR_GIB"; then
           under[r]=$(( under[r] + MEMGUARD_INTERVAL_S ))
         else under[r]=0; fi
         if (( under[r] >= MEMGUARD_HOLD_S )); then
