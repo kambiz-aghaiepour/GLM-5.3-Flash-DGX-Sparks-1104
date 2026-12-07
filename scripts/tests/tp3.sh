@@ -30,3 +30,7 @@ check 'the stop keeps only the WORKER targets it needs' 'grep -q "for i in \$(wo
 check 'the memory guard samples the workers it is given' 'grep -q "WK=(0 \$(worker_ids))" scripts/tp4.sh'
 check 'the TP=4 start still defaults to TP=4' 'grep -q "export TP=\"\${TP:-4}\" GLM_TP4=1" start-tp4-switchless.sh'
 exit "$status"
+
+check 'scripts/tp3.sh exists and sources tp4.sh' '[[ -f scripts/tp3.sh ]] && grep -q "source .*tp4.sh" scripts/tp3.sh'
+check 'tp3_validate needs TP=3 and a switch' 'grep -q "FABRIC_EXPECT=mesh" scripts/tp3.sh && grep -q "TP must be 3" scripts/tp3.sh'
+check 'start-tp3.sh sources scripts/tp3.sh' 'grep -q "scripts/tp3.sh" start-tp3.sh'

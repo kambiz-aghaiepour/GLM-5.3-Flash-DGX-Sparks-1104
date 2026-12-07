@@ -16,5 +16,6 @@ case "${1:-}" in
   help|-h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
 esac
 export FABRIC_EXPECT=mesh
+source "$(dirname -- "$(readlink -f -- "$0")")/scripts/tp3.sh"
 export TP=3 GLM_WORKERS='1 2' GLM_TP3=1 GLM_STOP_SCRIPT=stop-tp3.sh GLM_START_NAME=./start-tp3.sh
 exec "$(dirname -- "$(readlink -f -- "$0")")/start-tp4-switchless.sh" "$@"
